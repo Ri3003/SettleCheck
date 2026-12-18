@@ -1,0 +1,5 @@
+pmOnFail: error
+globalShims: false
+
+allowBuilds:
+  esbuild: true
