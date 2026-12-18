@@ -36,3 +36,8 @@ export interface ReconciliationReportEntry {
   status: ReconciliationStatus;
 }
 
+export interface SettlementSummary {
+  settlementId: string;
+  utr: string;
+  expectedAmountPaise: number;
+}
