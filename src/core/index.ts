@@ -1,6 +1,16 @@
-/**
- * Framework-independent reconciliation code belongs in this directory.
- * Application behavior will be introduced by a separate implementation ticket.
- */
-export {};
+export {
+  RECONCILIATION_STATUSES,
+  TRANSACTION_TYPES,
+  type BankCredit,
+  type GatewayRecord,
+  type ReconciliationReportEntry,
+  type ReconciliationStatus,
+  type TransactionType,
+} from './contracts.js';
+
+export {
+  validateBankCredit,
+  validateGatewayRecord,
+  ValidationError,
+} from './validation.js';
 
