@@ -14,3 +14,8 @@ export {
   ValidationError,
 } from './validation.js';
 
+export {
+  DuplicateConflictError,
+  deduplicateGatewayRecords,
+  deduplicateBankCredits,
+} from './deduplication.js';
