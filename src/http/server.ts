@@ -17,6 +17,6 @@ function serverPort(input: string | undefined): number {
 const port = serverPort(process.env.PORT);
 const app = createApp({ reconcileAndPersist, getPersistedReconciliation });
 
-app.listen(port, () => {
-  console.log(`SettleCheck listening on port ${port}`);
+app.listen(port, '127.0.0.1', () => {
+  console.log(`SettleCheck listening on 127.0.0.1:${port}`);
 });

@@ -1,7 +1,8 @@
 # Database migrations
 
-SettleCheck currently uses manually applied, ordered SQL migrations. It does not
-have a custom migration runner.
+SettleCheck uses manually applied, ordered SQL migrations. The EC2 deployment
+script deliberately does not apply them. Apply every new migration once, in
+numeric filename order, before the first application deployment that needs it.
 
 The supported database is MySQL 8.4 LTS. The migrations rely on InnoDB,
 `utf8mb4_0900_bin`, enforced `CHECK` constraints, JSON columns, and fractional
