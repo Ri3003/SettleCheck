@@ -115,7 +115,7 @@ run_pnpm() {
         HOME="${APP_ROOT}" \
         COREPACK_HOME="${COREPACK_CACHE}" \
         PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-      corepack pnpm "$@"
+      pnpm "$@"
   )
 }
 
