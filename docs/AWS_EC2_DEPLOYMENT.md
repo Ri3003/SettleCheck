@@ -99,69 +99,58 @@ through a separately approved ingress design. The service runs with a 384 MiB
 V8 heap ceiling to leave memory for MySQL and the operating system on the 1 GiB
 instance.
 
-## GitHub Actions deployment
+## Automatic deployment timer
 
-`.github/workflows/cd.yml` runs only after the `CI` workflow succeeds on `main`.
-It assumes a short-lived AWS role with GitHub OIDC, downloads that successful
-commit from the public GitHub repository on the instance, and invokes
-`scripts/deploy-ec2.sh` through SSM Run Command. The instance needs outbound
-HTTPS access to GitHub, an active SSM managed-node connection, and the existing
-root-owned `/etc/settlecheck/settlecheck.env`. Database passwords remain only on
-the instance.
+The EC2 instance checks the public GitHub repository every ten minutes without
+a token. It resolves the current `main` SHA and deploys it only when that exact
+commit has a successful `push` run for `.github/workflows/ci.yml`. The SHA is
+written to `/var/lib/settlecheck-cd/deployed-sha` only after
+`scripts/deploy-ec2.sh` succeeds, so completed deployments are skipped and a
+failed deployment is retried later. The deployment script restores the previous
+working release when activation or health validation fails.
 
-Create these GitHub repository **Variables**, not secrets:
+This design requires a public repository and outbound HTTPS access to
+`api.github.com` and `github.com`. It uses no GitHub token, AWS access key, SSH,
+or database credential beyond the existing root-owned SettleCheck runtime file.
+Two unauthenticated GitHub API requests per ten-minute check remain below the
+public API's unauthenticated hourly limit.
 
-- `AWS_ROLE_ARN`: ARN of the OIDC deployment role.
-- `EC2_INSTANCE_ID`: existing Sydney EC2 instance ID.
+After these files are present on `main`, open an SSM Session Manager shell and
+run the following once. Replace `OWNER/REPOSITORY` with the public GitHub
+repository name:
 
-Configure the AWS IAM OIDC provider with issuer
-`https://token.actions.githubusercontent.com` and audience `sts.amazonaws.com`.
-The deployment role trust policy must restrict assumption to this repository's
-`main` branch:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [{
-    "Effect": "Allow",
-    "Principal": {
-      "Federated": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com"
-    },
-    "Action": "sts:AssumeRoleWithWebIdentity",
-    "Condition": {
-      "StringEquals": {
-        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": "repo:<OWNER>/<REPOSITORY>:ref:refs/heads/main"
-      }
-    }
-  }]
-}
+```bash
+set -Eeuo pipefail
+GITHUB_REPOSITORY='OWNER/REPOSITORY'
+setup_dir=$(mktemp -d /tmp/settlecheck-cd-setup.XXXXXX)
+trap 'rm -rf -- "${setup_dir}"' EXIT
+curl --fail --location --silent --show-error \
+  "https://github.com/${GITHUB_REPOSITORY}/archive/refs/heads/main.tar.gz" \
+  | tar --extract --gzip --strip-components=1 --directory "${setup_dir}"
+sudo install -d -o root -g root -m 0755 /usr/local/sbin
+sudo install -d -o root -g root -m 0700 /etc/settlecheck
+printf 'GITHUB_REPOSITORY=%s\n' "${GITHUB_REPOSITORY}" \
+  | sudo tee /etc/settlecheck/cd.env >/dev/null
+sudo chown root:root /etc/settlecheck/cd.env
+sudo chmod 0600 /etc/settlecheck/cd.env
+sudo install -o root -g root -m 0755 \
+  "${setup_dir}/scripts/check-and-deploy.sh" \
+  /usr/local/sbin/settlecheck-check-and-deploy
+sudo install -o root -g root -m 0644 \
+  "${setup_dir}/deploy/settlecheck-cd.service" \
+  /etc/systemd/system/settlecheck-cd.service
+sudo install -o root -g root -m 0644 \
+  "${setup_dir}/deploy/settlecheck-cd.timer" \
+  /etc/systemd/system/settlecheck-cd.timer
+sudo systemctl daemon-reload
+sudo systemctl enable --now settlecheck-cd.timer
+sudo systemctl start settlecheck-cd.service
+sudo systemctl status settlecheck-cd.timer --no-pager
 ```
 
-Attach only the permissions needed to run `AWS-RunShellScript` on the existing
-instance and inspect its result:
+Inspect timer and deployment activity later with:
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": "ssm:SendCommand",
-      "Resource": [
-        "arn:aws:ssm:ap-southeast-2::document/AWS-RunShellScript",
-        "arn:aws:ec2:ap-southeast-2:<ACCOUNT_ID>:instance/<INSTANCE_ID>"
-      ]
-    },
-    {
-      "Effect": "Allow",
-      "Action": "ssm:GetCommandInvocation",
-      "Resource": "*"
-    }
-  ]
-}
+```bash
+sudo systemctl list-timers settlecheck-cd.timer
+sudo journalctl -u settlecheck-cd.service -n 100 --no-pager
 ```
-
-The existing EC2 instance profile must already allow the SSM agent to operate;
-the CD role needs no SSH, EC2 mutation, database, S3, or long-lived access-key
-permissions.
