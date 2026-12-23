@@ -1,0 +1,93 @@
+name: CD
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: settlecheck-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AWS_REGION: ap-southeast-2
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
+      INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      SOURCE_REPOSITORY: ${{ github.repository }}
+
+    steps:
+      - name: Configure temporary AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: settlecheck-cd
+
+      - name: Deploy through Systems Manager
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          [[ "${INSTANCE_ID}" =~ ^i-[0-9a-f]{8}([0-9a-f]{9})?$ ]]
+          [[ "${DEPLOY_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          [[ "${SOURCE_REPOSITORY}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+
+          remote_script=$(cat <<REMOTE_SCRIPT
+          set -Eeuo pipefail
+          source_dir=\$(mktemp -d /tmp/settlecheck-deploy.XXXXXX)
+          trap 'rm -rf -- "\${source_dir}"' EXIT
+          curl --fail --location --silent --show-error \
+            "https://github.com/${SOURCE_REPOSITORY}/archive/${DEPLOY_SHA}.tar.gz" \
+            | tar --extract --gzip --strip-components=1 --directory "\${source_dir}"
+          cd "\${source_dir}"
+          bash scripts/deploy-ec2.sh
+          REMOTE_SCRIPT
+          )
+
+          parameters=$(jq --compact-output --null-input \
+            --arg command "${remote_script}" '{commands: [$command]}')
+          command_id=$(aws ssm send-command \
+            --region "${AWS_REGION}" \
+            --instance-ids "${INSTANCE_ID}" \
+            --document-name AWS-RunShellScript \
+            --comment "Deploy SettleCheck ${DEPLOY_SHA}" \
+            --timeout-seconds 900 \
+            --parameters "${parameters}" \
+            --query 'Command.CommandId' \
+            --output text)
+
+          status=Pending
+          for _attempt in $(seq 1 180); do
+            if status=$(aws ssm get-command-invocation \
+              --region "${AWS_REGION}" \
+              --command-id "${command_id}" \
+              --instance-id "${INSTANCE_ID}" \
+              --query Status \
+              --output text 2>/dev/null); then
+              case "${status}" in
+                Success|Cancelled|Cancelling|Failed|TimedOut) break ;;
+              esac
+            fi
+            sleep 5
+          done
+
+          aws ssm get-command-invocation \
+            --region "${AWS_REGION}" \
+            --command-id "${command_id}" \
+            --instance-id "${INSTANCE_ID}" \
+            --query '{Status:Status,StandardOutput:StandardOutputContent,StandardError:StandardErrorContent}'
+
+          [[ "${status}" == "Success" ]] || {
+            echo "Deployment failed with SSM status: ${status}" >&2
+            exit 1
+          }
