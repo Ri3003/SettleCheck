@@ -1,0 +1,13 @@
+[Unit]
+Description=Check GitHub and deploy SettleCheck
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/etc/settlecheck/cd.env
+ExecStart=/usr/local/sbin/settlecheck-check-and-deploy
+StateDirectory=settlecheck-cd
+StateDirectoryMode=0750
+UMask=0027

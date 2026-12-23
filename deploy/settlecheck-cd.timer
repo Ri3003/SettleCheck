@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a deployable SettleCheck commit every 10 minutes
+
+[Timer]
+OnCalendar=*:0/10
+Persistent=true
+AccuracySec=30s
+Unit=settlecheck-cd.service
+
+[Install]
+WantedBy=timers.target
