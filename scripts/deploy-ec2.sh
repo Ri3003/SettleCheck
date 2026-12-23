@@ -5,6 +5,7 @@ set -Eeuo pipefail
 readonly APP_USER="settlecheck"
 readonly APP_GROUP="settlecheck"
 readonly APP_ROOT="/opt/settlecheck"
+readonly COREPACK_CACHE="${APP_ROOT}/.cache/node/corepack"
 readonly RELEASES_DIR="${APP_ROOT}/releases"
 readonly CURRENT_LINK="${APP_ROOT}/current"
 readonly CONFIG_DIR="/etc/settlecheck"
@@ -88,6 +89,11 @@ usermod \
   "${APP_USER}"
 
 install -d -o "${APP_USER}" -g "${APP_GROUP}" -m 0750 "${APP_ROOT}"
+install -d -o "${APP_USER}" -g "${APP_GROUP}" -m 0750 \
+  "${APP_ROOT}/.cache" \
+  "${APP_ROOT}/.cache/node" \
+  "${COREPACK_CACHE}"
+chown -R "${APP_USER}:${APP_GROUP}" "${COREPACK_CACHE}"
 install -d -o root -g root -m 0755 "${RELEASES_DIR}"
 install -d -o "${APP_USER}" -g "${APP_GROUP}" -m 0750 "${RELEASE_DIR}"
 
@@ -101,15 +107,21 @@ install -o "${APP_USER}" -g "${APP_GROUP}" -m 0644 \
 cp -a "${SOURCE_DIR}/src" "${RELEASE_DIR}/"
 chown -R "${APP_USER}:${APP_GROUP}" "${RELEASE_DIR}/src"
 
-runuser --user "${APP_USER}" -- \
-  env -i HOME="${APP_ROOT}" PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-  corepack pnpm --dir "${RELEASE_DIR}" install --frozen-lockfile
-runuser --user "${APP_USER}" -- \
-  env -i HOME="${APP_ROOT}" PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-  corepack pnpm --dir "${RELEASE_DIR}" build
-runuser --user "${APP_USER}" -- \
-  env -i HOME="${APP_ROOT}" PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-  corepack pnpm --dir "${RELEASE_DIR}" prune --prod --ignore-scripts
+run_pnpm() {
+  (
+    cd "${RELEASE_DIR}"
+    exec runuser --user "${APP_USER}" -- \
+      env -i \
+        HOME="${APP_ROOT}" \
+        COREPACK_HOME="${COREPACK_CACHE}" \
+        PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+      corepack pnpm "$@"
+  )
+}
+
+run_pnpm install --frozen-lockfile
+run_pnpm build
+run_pnpm prune --prod --ignore-scripts
 
 # Load runtime configuration only after dependency scripts and the build finish.
 # Do not export it: systemd reads the file independently for the service.
